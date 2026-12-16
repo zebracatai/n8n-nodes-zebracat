@@ -11,21 +11,32 @@ import { NodeConnectionTypes } from 'n8n-workflow';
 
 import { zebracatApiRequest } from '../Zebracat/GenericFunctions';
 
+/** Zebracat signs each delivery attempt when it sends it, so an older signature is a replay. */
+export const MAX_AGE_SECONDS = 300;
+
 /**
- * Whether a delivery carries Zebracat's signature: hex HMAC-SHA256 of "{X-Webhook-Id}.{X-Webhook-Timestamp}.{raw body}"
- * keyed with the webhook's secret.
+ * Whether a delivery carries Zebracat's signature, made in the last five minutes: hex HMAC-SHA256 of
+ * "{X-Webhook-Id}.{X-Webhook-Timestamp}.{raw body}" keyed with the webhook's secret.
  */
 export function isSignedBy(
 	secret: string,
 	headers: Record<string, string | string[] | undefined>,
 	rawBody: Buffer | string,
+	nowSeconds: number = Date.now() / 1000,
 ): boolean {
 	const signature = headers['x-webhook-signature-timestamped'];
 	const id = headers['x-webhook-id'];
 	const timestamp = headers['x-webhook-timestamp'];
-	if (typeof signature !== 'string' || typeof id !== 'string' || typeof timestamp !== 'string') {
+	if (
+		!secret ||
+		typeof signature !== 'string' ||
+		typeof id !== 'string' ||
+		typeof timestamp !== 'string'
+	) {
 		return false;
 	}
+	const sentAt = Number(timestamp);
+	if (!Number.isFinite(sentAt) || Math.abs(nowSeconds - sentAt) > MAX_AGE_SECONDS) return false;
 	const expected = createHmac('sha256', secret)
 		.update(`${id}.${timestamp}.`)
 		.update(rawBody)
@@ -134,7 +145,8 @@ export class ZebracatTrigger implements INodeType {
 					name: 'n8n',
 					events,
 				});
-				if (hook.id === undefined) return false;
+				// Without its secret no delivery could be checked, so the trigger would accept none.
+				if (hook.id === undefined || typeof hook.secret !== 'string' || !hook.secret) return false;
 				const staticData = this.getWorkflowStaticData('node');
 				staticData.webhookId = hook.id;
 				staticData.webhookSecret = hook.secret;
@@ -164,13 +176,11 @@ export class ZebracatTrigger implements INodeType {
 	async webhook(this: IWebhookFunctions): Promise<IWebhookResponseData> {
 		const request = this.getRequestObject();
 		const secret = this.getWorkflowStaticData('node').webhookSecret;
-		if (typeof secret === 'string' && secret) {
-			const raw = request.rawBody ?? JSON.stringify(request.body);
-			if (!isSignedBy(secret, request.headers, raw)) {
-				const response = this.getResponseObject();
-				response.status(401).send('Signature does not match').end();
-				return { noWebhookResponse: true };
-			}
+		const raw = request.rawBody ?? JSON.stringify(request.body);
+		if (typeof secret !== 'string' || !isSignedBy(secret, request.headers, raw)) {
+			const response = this.getResponseObject();
+			response.status(401).send('Signature does not match').end();
+			return { noWebhookResponse: true };
 		}
 		const body = this.getBodyData();
 		return { workflowData: [this.helpers.returnJsonArray(body)] };

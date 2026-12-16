@@ -5,7 +5,10 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 
 const { Zebracat, timing } = require('../dist/nodes/Zebracat/Zebracat.node.js');
-const { ZebracatTrigger, isSignedBy } = require('../dist/nodes/ZebracatTrigger/ZebracatTrigger.node.js');
+const {
+	ZebracatTrigger,
+	isSignedBy,
+} = require('../dist/nodes/ZebracatTrigger/ZebracatTrigger.node.js');
 const { checkPrice, describeError } = require('../dist/nodes/Zebracat/GenericFunctions.js');
 const { NodeApiError } = require('n8n-workflow');
 
@@ -32,7 +35,12 @@ function context(params, answers, { continueOnFail = false } = {}) {
 		calls,
 		getInputData: () => [{ json: {} }],
 		getNodeParameter: (name, _i, fallback) => (name in params ? params[name] : fallback),
-		getNode: () => ({ name: 'Zebracat', type: 'n8n-nodes-zebracat.zebracat', typeVersion: 1, parameters: {} }),
+		getNode: () => ({
+			name: 'Zebracat',
+			type: 'n8n-nodes-zebracat.zebracat',
+			typeVersion: 1,
+			parameters: {},
+		}),
 		continueOnFail: () => continueOnFail,
 		helpers: {
 			httpRequestWithAuthentication: async (credential, options) => {
@@ -47,12 +55,19 @@ function context(params, answers, { continueOnFail = false } = {}) {
 
 const run = (params, answers, opts) => {
 	const ctx = context(params, answers, opts);
-	return new Zebracat().execute.call(ctx).then((out) => ({ out: out[0].map((item) => item.json), calls: ctx.calls }));
+	return new Zebracat().execute
+		.call(ctx)
+		.then((out) => ({ out: out[0].map((item) => item.json), calls: ctx.calls }));
 };
 
 test('Create plans the video without spending', async () => {
 	const { out, calls } = await run(
-		{ operation: 'create', brief: 'How bees make honey', inputKind: 'idea', options: { aspect: 'vertical', seconds: 30, mediaType: 'ai_video' } },
+		{
+			operation: 'create',
+			brief: 'How bees make honey',
+			inputKind: 'idea',
+			options: { aspect: 'vertical', seconds: 30, mediaType: 'ai_video' },
+		},
 		[{ task_id: TASK, status: 'pending', phase: 'planning', poll_after_s: 5, links: {} }],
 	);
 	assert.equal(calls[0].credential, 'zebracatApi');
@@ -70,7 +85,13 @@ test('Create plans the video without spending', async () => {
 
 test('Quote for a brief asks for an estimate and creates nothing', async () => {
 	const { calls } = await run(
-		{ operation: 'quote', quoteFor: 'brief', brief: 'How bees make honey', inputKind: 'idea', options: {} },
+		{
+			operation: 'quote',
+			quoteFor: 'brief',
+			brief: 'How bees make honey',
+			inputKind: 'idea',
+			options: {},
+		},
 		[{ basis: 'estimate', usd: '1.20', credits: 120 }],
 	);
 	assert.equal(calls[0].body.dry_run, true);
@@ -78,7 +99,9 @@ test('Quote for a brief asks for an estimate and creates nothing', async () => {
 });
 
 test('Quote for a planned video reads its exact price', async () => {
-	const { out, calls } = await run({ operation: 'quote', quoteFor: 'video', videoId: TASK }, [{ basis: 'plan', usd: '1.50' }]);
+	const { out, calls } = await run({ operation: 'quote', quoteFor: 'video', videoId: TASK }, [
+		{ basis: 'plan', usd: '1.50' },
+	]);
 	assert.equal(calls[0].method, 'GET');
 	assert.equal(calls[0].url, `${API}/videos/${TASK}/quote`);
 	assert.equal(out[0].usd, '1.50');
@@ -96,22 +119,30 @@ test('Generate films the priced plan version when the price is within the limit'
 });
 
 test('Generate spends nothing when the price is over the limit', async () => {
-	await assert.rejects(run({ operation: 'generate', videoId: TASK, maxUsd: 1 }, [planReady()]), /over your limit of \$1\.00\. Nothing was spent/);
+	await assert.rejects(
+		run({ operation: 'generate', videoId: TASK, maxUsd: 1 }, [planReady()]),
+		/over your limit of \$1\.00\. Nothing was spent/,
+	);
 });
 
 test('Generate refuses a video that is still planning', async () => {
 	await assert.rejects(
-		run({ operation: 'generate', videoId: TASK, maxUsd: 5 }, [{ task_id: TASK, phase: 'planning' }]),
+		run({ operation: 'generate', videoId: TASK, maxUsd: 5 }, [
+			{ task_id: TASK, phase: 'planning' },
+		]),
 		/still being written/,
 	);
 });
 
 test('Wait reads the video until the plan is ready', async () => {
-	const { out, calls } = await run({ operation: 'wait', videoId: TASK, waitUntil: 'planReady', timeoutMinutes: 5 }, [
-		{ task_id: TASK, phase: 'planning', poll_after_s: 5 },
-		{ task_id: TASK, phase: 'planning', poll_after_s: 5 },
-		planReady(),
-	]);
+	const { out, calls } = await run(
+		{ operation: 'wait', videoId: TASK, waitUntil: 'planReady', timeoutMinutes: 5 },
+		[
+			{ task_id: TASK, phase: 'planning', poll_after_s: 5 },
+			{ task_id: TASK, phase: 'planning', poll_after_s: 5 },
+			planReady(),
+		],
+	);
 	assert.equal(calls.length, 3);
 	assert.equal(out[0].phase, 'plan_ready');
 	assert.equal(out[0].priceUsd, '1.50');
@@ -119,18 +150,25 @@ test('Wait reads the video until the plan is ready', async () => {
 });
 
 test('Wait for the finished video returns the MP4 link', async () => {
-	const { out } = await run({ operation: 'wait', videoId: TASK, waitUntil: 'finished', timeoutMinutes: 5 }, [
-		{ task_id: TASK, phase: 'generating', poll_after_s: 20 },
-		{ task_id: TASK, phase: 'rendering', poll_after_s: 10 },
-		{ task_id: TASK, phase: 'completed', video_url: 'https://cdata.zebracat.ai/video.mp4' },
-	]);
+	const { out } = await run(
+		{ operation: 'wait', videoId: TASK, waitUntil: 'finished', timeoutMinutes: 5 },
+		[
+			{ task_id: TASK, phase: 'generating', poll_after_s: 20 },
+			{ task_id: TASK, phase: 'rendering', poll_after_s: 10 },
+			{ task_id: TASK, phase: 'completed', video_url: 'https://cdata.zebracat.ai/video.mp4' },
+		],
+	);
 	assert.equal(out[0].videoUrl, 'https://cdata.zebracat.ai/video.mp4');
 });
 
 test('Wait fails the step when the video failed', async () => {
 	await assert.rejects(
 		run({ operation: 'wait', videoId: TASK, waitUntil: 'finished', timeoutMinutes: 5 }, [
-			{ task_id: TASK, phase: 'failed', error: { code: 'render_failed', message: 'Rendering failed.' } },
+			{
+				task_id: TASK,
+				phase: 'failed',
+				error: { code: 'render_failed', message: 'Rendering failed.' },
+			},
 		]),
 		/The video failed: Rendering failed\./,
 	);
@@ -140,12 +178,19 @@ test('A rejected key gives the next step, and continue-on-fail keeps the workflo
 	const rejected = Object.assign(new Error('Request failed with status code 401'), {
 		response: { status: 401, data: { error: 'Invalid API key.', code: 'authentication_failed' } },
 	});
-	const { out } = await run({ operation: 'get', videoId: TASK }, [rejected], { continueOnFail: true });
+	const { out } = await run({ operation: 'get', videoId: TASK }, [rejected], {
+		continueOnFail: true,
+	});
 	assert.match(out[0].error, /did not accept this API key.*studio\.zebracat\.ai\/developers/);
 });
 
 test('A 401 that n8n already wrapped still gets the next step', async () => {
-	const node = { name: 'Zebracat', type: 'n8n-nodes-zebracat.zebracat', typeVersion: 1, parameters: {} };
+	const node = {
+		name: 'Zebracat',
+		type: 'n8n-nodes-zebracat.zebracat',
+		typeVersion: 1,
+		parameters: {},
+	};
 	const wrapped = new NodeApiError(node, {
 		message: 'Request failed with status code 401',
 		httpCode: '401',
@@ -160,8 +205,16 @@ test('A 401 that n8n already wrapped still gets the next step', async () => {
 });
 
 test('An API error shows its own text and hint', () => {
-	const error = { response: { status: 422, data: { error: 'seconds is too long.', hint: 'Your plan allows 120.' } } };
-	assert.deepEqual(describeError(error), { status: 422, message: 'seconds is too long. Your plan allows 120.' });
+	const error = {
+		response: {
+			status: 422,
+			data: { error: 'seconds is too long.', hint: 'Your plan allows 120.' },
+		},
+	};
+	assert.deepEqual(describeError(error), {
+		status: 422,
+		message: 'seconds is too long. Your plan allows 120.',
+	});
 });
 
 test('checkPrice never treats an unknown price as free', () => {
@@ -175,11 +228,44 @@ test('The trigger checks the timestamped signature', () => {
 	const secret = 'whsec-test';
 	const body = JSON.stringify({ event: 'video.completed', data: { task_id: TASK } });
 	const headers = { 'x-webhook-id': 'abc', 'x-webhook-timestamp': '1765900000' };
-	headers['x-webhook-signature-timestamped'] = createHmac('sha256', secret).update(`abc.1765900000.${body}`).digest('hex');
-	assert.equal(isSignedBy(secret, headers, Buffer.from(body)), true);
-	assert.equal(isSignedBy(secret, headers, Buffer.from(body.replace(TASK, 'other'))), false);
-	assert.equal(isSignedBy('whsec-other', headers, Buffer.from(body)), false);
-	assert.equal(isSignedBy(secret, { 'x-webhook-id': 'abc' }, Buffer.from(body)), false);
+	headers['x-webhook-signature-timestamped'] = createHmac('sha256', secret)
+		.update(`abc.1765900000.${body}`)
+		.digest('hex');
+	const now = 1765900060;
+	assert.equal(isSignedBy(secret, headers, Buffer.from(body), now), true);
+	assert.equal(isSignedBy(secret, headers, Buffer.from(body.replace(TASK, 'other')), now), false);
+	assert.equal(isSignedBy('whsec-other', headers, Buffer.from(body), now), false);
+	assert.equal(isSignedBy('', headers, Buffer.from(body), now), false);
+	assert.equal(isSignedBy(secret, { 'x-webhook-id': 'abc' }, Buffer.from(body), now), false);
+	// A correct signature replayed ten minutes later is refused.
+	assert.equal(isSignedBy(secret, headers, Buffer.from(body), now + 600), false);
+});
+
+test('The trigger refuses deliveries when it holds no secret', async () => {
+	let status;
+	const hook = {
+		getRequestObject: () => ({
+			headers: {},
+			body: { event: 'video.completed' },
+			rawBody: Buffer.from('{}'),
+		}),
+		getWorkflowStaticData: () => ({}),
+		getResponseObject: () => ({
+			status(code) {
+				status = code;
+				return this;
+			},
+			send() {
+				return this;
+			},
+			end() {},
+		}),
+		getBodyData: () => ({ event: 'video.completed' }),
+		helpers: { returnJsonArray: (x) => [{ json: x }] },
+	};
+	const result = await new ZebracatTrigger().webhook.call(hook);
+	assert.equal(status, 401);
+	assert.deepEqual(result, { noWebhookResponse: true });
 });
 
 test('The trigger registers its URL for the chosen events and keeps the secret', async () => {
@@ -193,13 +279,19 @@ test('The trigger registers its URL for the chosen events and keeps the secret',
 		helpers: {
 			httpRequestWithAuthentication: async (_c, options) => {
 				calls.push(options);
-				return options.method === 'POST' ? { id: 7, secret: 'whsec-abc', url: options.body.url } : {};
+				return options.method === 'POST'
+					? { id: 7, secret: 'whsec-abc', url: options.body.url }
+					: {};
 			},
 		},
 	};
 	const methods = new ZebracatTrigger().webhookMethods.default;
 	assert.equal(await methods.create.call(hooks), true);
-	assert.deepEqual(calls[0].body, { url: 'https://n8n.example.com/webhook/zc', name: 'n8n', events: ['video.completed', 'video.failed'] });
+	assert.deepEqual(calls[0].body, {
+		url: 'https://n8n.example.com/webhook/zc',
+		name: 'n8n',
+		events: ['video.completed', 'video.failed'],
+	});
 	assert.equal(staticData.webhookSecret, 'whsec-abc');
 	assert.equal(await methods.delete.call(hooks), true);
 	assert.equal(calls[1].method, 'DELETE');
