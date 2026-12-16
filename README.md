@@ -6,15 +6,17 @@ API reference: [docs.zebracat.ai](https://docs.zebracat.ai)
 
 ## Install
 
-In n8n, open **Settings > Community Nodes**, select **Install a community node**, and enter:
+The node is coming to npm and the n8n community nodes list soon. Until then, self-hosted n8n can install it from GitHub by hand (Node.js 20 or newer):
 
+```bash
+cd ~
+git clone https://github.com/zebracatai/n8n-nodes-zebracat.git
+cd n8n-nodes-zebracat && npm ci && npm run build && npm pack
+mkdir -p ~/.n8n/nodes && cd ~/.n8n/nodes
+npm install ~/n8n-nodes-zebracat/n8n-nodes-zebracat-*.tgz
 ```
-n8n-nodes-zebracat
-```
 
-Newer self-hosted n8n versions install only n8n-verified community nodes from that screen. Until this node is verified, start n8n with `N8N_UNVERIFIED_PACKAGES_ENABLED=true` to install it there.
-
-Self-hosted from the command line instead: run `npm install n8n-nodes-zebracat` in `~/.n8n/nodes`, then restart n8n. n8n's [community node guide](https://docs.n8n.io/integrations/community-nodes/installation/) has the details.
+Restart n8n and search the nodes panel for **Zebracat**. In Docker, the nodes folder is `/home/node/.n8n/nodes` inside the container. n8n's [manual install guide](https://docs.n8n.io/integrations/community-nodes/installation/manual-install/) has the details.
 
 ## Credentials
 
