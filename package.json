@@ -1,0 +1,70 @@
+{
+	"name": "n8n-nodes-zebracat",
+	"version": "0.1.0",
+	"description": "n8n community node for Zebracat, the AI video generator API: turn an idea, a script or a link into a short video (text to video) inside your n8n workflows.",
+	"license": "MIT",
+	"homepage": "https://www.zebracat.ai/?utm_source=npm&utm_medium=referral&utm_campaign=dev-listings",
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"zebracat",
+		"ai video generator",
+		"ai video generator api",
+		"text to video",
+		"video automation",
+		"faceless youtube automation",
+		"short video",
+		"tiktok",
+		"youtube shorts",
+		"reels"
+	],
+	"author": {
+		"name": "Zebracat",
+		"email": "info@zebracat.ai",
+		"url": "https://www.zebracat.ai"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/zebracatai/n8n-nodes-zebracat.git"
+	},
+	"scripts": {
+		"build": "n8n-node build",
+		"build:watch": "tsc --watch",
+		"dev": "n8n-node dev",
+		"lint": "n8n-node lint",
+		"lint:fix": "n8n-node lint --fix",
+		"release": "n8n-node release",
+		"prepublishOnly": "n8n-node prerelease",
+		"test": "npm run build && node --test test/*.test.js"
+	},
+	"files": [
+		"dist"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": true,
+		"credentials": [
+			"dist/credentials/ZebracatApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/Zebracat/Zebracat.node.js",
+			"dist/nodes/ZebracatTrigger/ZebracatTrigger.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "*",
+		"eslint": "9.39.4",
+		"prettier": "3.8.3",
+		"release-it": "21.2.0",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	},
+	"bugs": {
+		"url": "https://github.com/zebracatai/n8n-nodes-zebracat/issues"
+	},
+	"engines": {
+		"node": ">=20.15"
+	}
+}

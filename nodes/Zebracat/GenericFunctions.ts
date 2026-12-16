@@ -1,0 +1,160 @@
+import type {
+	IDataObject,
+	IExecuteFunctions,
+	IHookFunctions,
+	IHttpRequestMethods,
+	IHttpRequestOptions,
+	ILoadOptionsFunctions,
+	IWebhookFunctions,
+	JsonObject,
+} from 'n8n-workflow';
+import { NodeApiError } from 'n8n-workflow';
+
+export const API_BASE = 'https://api.zebracat.ai/api/v1/public';
+export const KEY_PAGE = 'https://studio.zebracat.ai/developers';
+
+type Context = IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions | IWebhookFunctions;
+
+export async function zebracatApiRequest(
+	this: Context,
+	method: IHttpRequestMethods,
+	path: string,
+	body?: IDataObject,
+	qs?: IDataObject,
+	headers?: Record<string, string>,
+): Promise<IDataObject> {
+	const options: IHttpRequestOptions = {
+		method,
+		url: `${API_BASE}${path}`,
+		json: true,
+	};
+	if (body !== undefined) options.body = body;
+	if (qs !== undefined) options.qs = qs;
+	if (headers !== undefined) options.headers = headers;
+	try {
+		return (await this.helpers.httpRequestWithAuthentication.call(
+			this,
+			'zebracatApi',
+			options,
+		)) as IDataObject;
+	} catch (error) {
+		const { status, message } = describeError(error as JsonObject);
+		if (error instanceof NodeApiError) {
+			// n8n's request helper already wrapped it, and wrapping again hands back that same error: put our text on it.
+			if (message !== undefined) error.message = message;
+			throw new NodeApiError(this.getNode(), error as unknown as JsonObject);
+		}
+		throw new NodeApiError(this.getNode(), error as JsonObject, {
+			message,
+			httpCode: status === undefined ? undefined : String(status),
+		});
+	}
+}
+
+/**
+ * The HTTP status and a message for the user. Zebracat's error body carries `error` and often a `hint` with the next
+ * step. n8n hands the response on the error itself, on its `cause`, or on an error it already wrapped (`httpCode` and `context.data`).
+ */
+export function describeError(error: JsonObject): { status?: number; message?: string } {
+	const cause = (error.cause ?? {}) as JsonObject;
+	const response = (error.response ?? cause.response ?? {}) as JsonObject;
+	const rawStatus = response.status ?? response.statusCode ?? error.httpCode;
+	const status = rawStatus === undefined || rawStatus === null ? undefined : Number(rawStatus);
+	const context = (error.context ?? {}) as JsonObject;
+	const body = (response.data ?? response.body ?? context.data ?? {}) as JsonObject;
+	if (status === 401) {
+		return {
+			status,
+			message: `Zebracat did not accept this API key. Make a new key at ${KEY_PAGE} and update the credential.`,
+		};
+	}
+	if (status === 402) {
+		const topUp = typeof body.topup_url === 'string' ? body.topup_url : KEY_PAGE;
+		return {
+			status,
+			message: `Your Zebracat API balance does not cover this. Top it up at ${topUp}.`,
+		};
+	}
+	if (typeof body.error === 'string') {
+		return {
+			status,
+			message: typeof body.hint === 'string' ? `${body.error} ${body.hint}` : body.error,
+		};
+	}
+	return { status };
+}
+
+export interface Quote extends IDataObject {
+	usd?: string | null;
+	credits?: number;
+	sufficient?: boolean | null;
+}
+
+/**
+ * Whether a quote may be spent under the user's limit. A dollar price of 0 for a job that costs credits is read as
+ * unknown, so a missing price never passes as free.
+ */
+export function checkPrice(
+	quote: Quote | undefined,
+	maxUsd: number,
+): { ok: boolean; reason?: string } {
+	if (!quote) return { ok: false, reason: 'Zebracat has no price for this plan yet.' };
+	if (!Number.isFinite(maxUsd) || maxUsd < 0) {
+		return {
+			ok: false,
+			reason: 'Set a price limit in US dollars to let this step make the video.',
+		};
+	}
+	const cents =
+		quote.usd === null || quote.usd === undefined ? NaN : Math.round(Number(quote.usd) * 100);
+	if (!Number.isFinite(cents) || (cents === 0 && (quote.credits ?? 0) > 0)) {
+		return {
+			ok: false,
+			reason: 'The dollar price is unknown, so it cannot be checked against your limit.',
+		};
+	}
+	if (!quote.sufficient) {
+		return {
+			ok: false,
+			reason: `Your API balance does not cover $${quote.usd}. Top it up at ${KEY_PAGE}.`,
+		};
+	}
+	if (cents > Math.round(maxUsd * 100)) {
+		return {
+			ok: false,
+			reason: `The price, $${quote.usd}, is over your limit of $${maxUsd.toFixed(2)}.`,
+		};
+	}
+	return { ok: true };
+}
+
+/** One flat shape for a video, whatever call it came from. */
+export function toVideo(view: IDataObject): IDataObject {
+	const plan = (view.plan_summary ?? {}) as IDataObject;
+	const quote = (view.quote ?? {}) as IDataObject;
+	const links = (view.links ?? {}) as IDataObject;
+	const question = (view.question ?? {}) as IDataObject;
+	const error = view.error as IDataObject | string | null | undefined;
+	return {
+		id: view.task_id,
+		status: view.status ?? null,
+		phase: view.phase ?? null,
+		title: plan.title ?? null,
+		seconds: plan.seconds ?? null,
+		mediaType: plan.media_type ?? null,
+		language: plan.language ?? null,
+		planVersion: plan.rev ?? null,
+		priceUsd: quote.usd ?? null,
+		priceCredits: quote.credits ?? null,
+		priceExplained: quote.why ?? null,
+		balanceCoversPrice: quote.sufficient ?? null,
+		question: question.question ?? null,
+		videoUrl: view.video_url ?? null,
+		editorUrl: view.editor_url ?? links.editor ?? null,
+		projectId: view.project_id ?? null,
+		error: typeof error === 'string' ? error : (error?.message ?? error?.code ?? null),
+		pollAfterSeconds: view.poll_after_s ?? null,
+		createdAt: view.created_at ?? null,
+		updatedAt: view.updated_at ?? null,
+	};
+}
