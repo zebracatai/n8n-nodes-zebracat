@@ -217,6 +217,11 @@ test('An API error shows its own text and hint', () => {
 	});
 });
 
+test('checkPrice rounds the limit down, never up', () => {
+	assert.equal(checkPrice({ usd: '3.00', credits: 300, sufficient: true }, 2.999).ok, false);
+	assert.equal(checkPrice({ usd: '2.30', credits: 230, sufficient: true }, 2.3).ok, true);
+});
+
 test('checkPrice never treats an unknown price as free', () => {
 	assert.equal(checkPrice({ usd: '0', credits: 100, sufficient: true }, 5).ok, false);
 	assert.equal(checkPrice({ usd: null, credits: 100, sufficient: true }, 5).ok, false);
