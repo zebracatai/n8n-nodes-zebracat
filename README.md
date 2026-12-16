@@ -12,6 +12,8 @@ In n8n, open **Settings > Community Nodes**, select **Install a community node**
 n8n-nodes-zebracat
 ```
 
+Newer self-hosted n8n versions install only n8n-verified community nodes from that screen. Until this node is verified, start n8n with `N8N_UNVERIFIED_PACKAGES_ENABLED=true` to install it there.
+
 Self-hosted from the command line instead: run `npm install n8n-nodes-zebracat` in `~/.n8n/nodes`, then restart n8n. n8n's [community node guide](https://docs.n8n.io/integrations/community-nodes/installation/) has the details.
 
 ## Credentials
