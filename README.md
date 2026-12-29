@@ -47,7 +47,7 @@ A video from every new row in a sheet, posted only after the price is checked:
 1. **Google Sheets Trigger**: a new row with a topic.
 2. **Zebracat > Create**: brief `{{ $json.topic }}`, shape vertical, 30 seconds.
 3. **Zebracat > Wait**: until the plan is ready.
-4. **Zebracat > Generate**: price limit 3 (US dollars).
+4. **Zebracat > Generate**: a price limit in US dollars, such as 30. The plan's `priceUsd` says what this video costs; above the limit nothing is made.
 5. **Zebracat > Wait**: until the video is finished.
 6. Send `videoUrl` wherever it should go: Slack, Drive, YouTube.
 
