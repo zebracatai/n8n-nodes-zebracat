@@ -9,6 +9,7 @@ import type {
 } from 'n8n-workflow';
 import { NodeConnectionTypes } from 'n8n-workflow';
 
+import { authenticationProperty, nodeCredentials } from '../Zebracat/Authentication';
 import { zebracatApiRequest } from '../Zebracat/GenericFunctions';
 
 /** Zebracat signs each delivery attempt when it sends it, so an older signature is a replay. */
@@ -60,12 +61,7 @@ export class ZebracatTrigger implements INodeType {
 		},
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [
-			{
-				name: 'zebracatApi',
-				required: true,
-			},
-		],
+		credentials: nodeCredentials,
 		webhooks: [
 			{
 				name: 'default',
@@ -75,6 +71,7 @@ export class ZebracatTrigger implements INodeType {
 			},
 		],
 		properties: [
+			authenticationProperty,
 			{
 				displayName: 'Events',
 				name: 'events',
