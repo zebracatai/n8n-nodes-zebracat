@@ -408,6 +408,46 @@ test('checkCredits never treats an unknown price or balance as fine', () => {
 	assert.equal(checkCredits(stock, 0).ok, true);
 });
 
+// What the API answers for a plan with no length: 0 credits, which any balance covers.
+const noLength = (media_type, pool) => ({
+	pool,
+	credits: 0,
+	usd: pool === 'account' ? null : '0.00',
+	basis: 'estimate',
+	available: 500,
+	sufficient: true,
+	plan: { rev: 3, media_type, seconds: null, provisional: true },
+});
+
+for (const type of ['ai_video', 'motion_graphics', 'animation_3d']) {
+	test(`Generate refuses ${type} quoted at 0 because its length is unknown`, async () => {
+		const started = { task_id: TASK, phase: 'generating' };
+		const generate = { operation: 'generate', videoId: TASK };
+		await assert.rejects(
+			run({ ...generate, maxUsd: 5 }, [planReady(noLength(type, 'api_dollar')), started]),
+			/no price yet.*Length \(Seconds\).*Nothing was spent/,
+		);
+		await assert.rejects(
+			run({ ...ACCOUNT, ...generate, maxCredits: 500 }, [
+				planReady(noLength(type, 'account')),
+				started,
+			]),
+			/no price yet.*Length \(Seconds\).*Nothing was spent/,
+		);
+	});
+}
+
+test('A price of 0 passes when the video really is free', () => {
+	const free = (pool, plan) => ({ ...noLength('stock', pool), plan });
+	for (const plan of [
+		{ media_type: 'stock', seconds: null },
+		{ media_type: 'motion_graphics', seconds: 15 },
+	]) {
+		assert.equal(checkPrice(free('api_dollar', plan), 0).ok, true);
+		assert.equal(checkCredits(free('account', plan), 0).ok, true);
+	}
+});
+
 test('Account errors name the credential, the plan and the missing right, never the API key', () => {
 	const text = (status, data) => describeError(refused(status, data), true).message;
 	assert.match(text(401, { error: 'Invalid token.' }), /sign-in has ended.*connect it again/);

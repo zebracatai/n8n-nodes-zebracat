@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-zebracat",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "n8n community node for Zebracat, the AI video generator API: turn an idea, a script or a link into a short video (text to video) inside your n8n workflows.",
 	"license": "MIT",
 	"homepage": "https://www.zebracat.ai/?utm_source=npm&utm_medium=referral&utm_campaign=dev-listings",

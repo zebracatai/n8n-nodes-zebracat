@@ -122,6 +122,21 @@ export interface Quote extends IDataObject {
 	usd?: string | null;
 	credits?: number;
 	sufficient?: boolean | null;
+	plan?: { media_type?: string; seconds?: number | null };
+}
+
+const NO_PRICE_YET =
+	'This plan has no price yet, so it cannot be checked against your limit. Make a new plan with Length (Seconds) set in Create.';
+
+/**
+ * The API answers 0 credits both for a free video and for a price it does not know yet. An AI video is never free.
+ * Motion graphics and 3D animation are charged by the second, so 0 is a real price only when the length is known.
+ */
+function isUnpriced(quote: Quote): boolean {
+	if ((quote.credits ?? 0) !== 0) return false;
+	const type = quote.plan?.media_type;
+	if (type === 'ai_video') return true;
+	return (type === 'motion_graphics' || type === 'animation_3d') && !quote.plan?.seconds;
 }
 
 /**
@@ -139,6 +154,7 @@ export function checkPrice(
 			reason: 'Set a price limit in US dollars to let this step make the video.',
 		};
 	}
+	if (isUnpriced(quote)) return { ok: false, reason: NO_PRICE_YET };
 	const cents =
 		quote.usd === null || quote.usd === undefined ? NaN : Math.round(Number(quote.usd) * 100);
 	if (!Number.isFinite(cents) || (cents === 0 && (quote.credits ?? 0) > 0)) {
@@ -172,11 +188,9 @@ export function checkCredits(
 	if (!Number.isFinite(maxCredits) || maxCredits < 0) {
 		return { ok: false, reason: 'Set a price limit in credits to let this step make the video.' };
 	}
+	if (isUnpriced(quote)) return { ok: false, reason: NO_PRICE_YET };
 	const credits = quote.credits;
-	// A plan whose length is not known yet is quoted at 0 credits, but an AI video is never free.
-	const unpriced =
-		credits === 0 && (quote.plan as IDataObject | undefined)?.media_type === 'ai_video';
-	if (typeof credits !== 'number' || !Number.isFinite(credits) || unpriced) {
+	if (typeof credits !== 'number' || !Number.isFinite(credits)) {
 		return {
 			ok: false,
 			reason: 'The price in credits is unknown, so it cannot be checked against your limit.',
