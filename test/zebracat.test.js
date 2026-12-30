@@ -9,8 +9,14 @@ const {
 	ZebracatTrigger,
 	isSignedBy,
 } = require('../dist/nodes/ZebracatTrigger/ZebracatTrigger.node.js');
-const { checkPrice, describeError } = require('../dist/nodes/Zebracat/GenericFunctions.js');
-const { NodeApiError } = require('n8n-workflow');
+const {
+	checkCredits,
+	checkPrice,
+	describeError,
+} = require('../dist/nodes/Zebracat/GenericFunctions.js');
+const { ZebracatApi } = require('../dist/credentials/ZebracatApi.credentials.js');
+const { ZebracatOAuth2Api } = require('../dist/credentials/ZebracatOAuth2Api.credentials.js');
+const { NodeApiError, NodeHelpers, NodeOperationError } = require('n8n-workflow');
 
 timing.sleep = async () => {};
 
@@ -302,4 +308,163 @@ test('The trigger registers its URL for the chosen events and keeps the secret',
 	assert.equal(calls[1].method, 'DELETE');
 	assert.equal(calls[1].url, `${API}/webhooks/7`);
 	assert.equal(staticData.webhookId, undefined);
+});
+
+const ACCOUNT = { authentication: 'oAuth2' };
+const accountPlan = (quote) =>
+	planReady({ pool: 'account', usd: null, plan: { media_type: 'ai_video' }, ...quote });
+const refused = (status, data) =>
+	Object.assign(new Error(`Request failed with status code ${status}`), {
+		response: { status, data },
+	});
+
+test('A workflow saved before the choice existed keeps its API key', () => {
+	for (const node of [new Zebracat(), new ZebracatTrigger()]) {
+		const { properties, credentials } = node.description;
+		const saved = { resource: 'video', operation: 'generate', videoId: TASK, maxUsd: 5 };
+		const filled = NodeHelpers.getNodeParameters(
+			properties,
+			saved,
+			true,
+			false,
+			null,
+			node.description,
+		);
+		assert.equal(filled.authentication, 'apiKey');
+		assert.deepEqual(
+			credentials
+				.filter((c) => c.displayOptions.show.authentication.includes(filled.authentication))
+				.map((c) => c.name),
+			['zebracatApi'],
+		);
+		if (node instanceof Zebracat) {
+			assert.equal(filled.maxUsd, 5);
+			assert.equal(filled.maxCredits, undefined);
+		}
+	}
+});
+
+test('The API key credential still sends X-API-KEY', () => {
+	const credential = new ZebracatApi();
+	assert.equal(credential.name, 'zebracatApi');
+	assert.deepEqual(credential.authenticate.properties.headers, {
+		'X-API-KEY': '={{$credentials.apiKey}}',
+	});
+});
+
+test('The account credential lets n8n register itself and asks for no posting right', () => {
+	const credential = new ZebracatOAuth2Api();
+	const value = Object.fromEntries(credential.properties.map((p) => [p.name, p.default]));
+	assert.deepEqual(credential.extends, ['oAuth2Api']);
+	assert.equal(credential.dynamicClientRegistration, true);
+	assert.equal(value.serverUrl, 'https://api.zebracat.ai');
+	assert.equal(value.grantType, 'pkce');
+	assert.equal(value.scope, 'video:read video:write account:read');
+	// Nothing to fill in: n8n shows Connect and what the sign-in spends.
+	assert.ok(credential.properties.every((p) => ['hidden', 'notice'].includes(p.type)));
+});
+
+test('Every operation uses the account sign-in when it is chosen', async () => {
+	const brief = { brief: 'Bees', inputKind: 'idea', options: {} };
+	const cases = [
+		[{ operation: 'create', ...brief }, [{ task_id: TASK, phase: 'planning' }]],
+		[{ operation: 'quote', quoteFor: 'brief', ...brief }, [{ credits: 120 }]],
+		[{ operation: 'quote', quoteFor: 'video', videoId: TASK }, [{ credits: 150 }]],
+		[{ operation: 'get', videoId: TASK }, [accountPlan()]],
+		[
+			{ operation: 'wait', videoId: TASK, waitUntil: 'planReady', timeoutMinutes: 5 },
+			[accountPlan()],
+		],
+		[
+			{ operation: 'generate', videoId: TASK, maxCredits: 150 },
+			[accountPlan(), { task_id: TASK, phase: 'generating' }],
+		],
+	];
+	for (const [params, answers] of cases) {
+		const expected = answers.length;
+		const { calls } = await run({ ...ACCOUNT, ...params }, answers);
+		assert.equal(calls.length, expected);
+		assert.ok(calls.every((call) => call.credential === 'zebracatOAuth2Api'));
+	}
+});
+
+test('Generate with an account holds the price to the limit in credits', async () => {
+	await assert.rejects(
+		run({ ...ACCOUNT, operation: 'generate', videoId: TASK, maxCredits: 149 }, [accountPlan()]),
+		/The price, 150 credits, is over your limit of 149\. Nothing was spent/,
+	);
+});
+
+test('checkCredits never treats an unknown price or balance as fine', () => {
+	const quote = { usd: null, credits: 100, sufficient: true, plan: { media_type: 'ai_video' } };
+	assert.equal(checkCredits(quote, 100).ok, true);
+	assert.equal(checkCredits(undefined, 100).ok, false);
+	assert.equal(checkCredits(quote, NaN).ok, false);
+	assert.equal(checkCredits({ ...quote, credits: null }, 100).ok, false);
+	assert.equal(checkCredits({ ...quote, credits: 0 }, 100).ok, false);
+	assert.equal(checkCredits({ ...quote, sufficient: null }, 100).ok, false);
+	assert.match(checkCredits({ ...quote, sufficient: false }, 100).reason, /studio.*\/upgrade/);
+	const stock = { ...quote, credits: 0, plan: { media_type: 'stock_video' } };
+	assert.equal(checkCredits(stock, 0).ok, true);
+});
+
+test('Account errors name the credential, the plan and the missing right, never the API key', () => {
+	const text = (status, data) => describeError(refused(status, data), true).message;
+	assert.match(text(401, { error: 'Invalid token.' }), /sign-in has ended.*connect it again/);
+	assert.equal(
+		text(402, { error: 'This costs 180 credits.', hint: 'Upgrade at https://example.com.' }),
+		'This costs 180 credits. Upgrade at https://example.com.',
+	);
+	assert.match(text(402, {}), /credits do not cover this\. Get more at .*\/upgrade\.$/);
+	assert.match(text(403, { error: 'insufficient_scope' }), /may not create videos.*allow it/);
+	assert.equal(text(422, { error: 'seconds is too long.' }), 'seconds is too long.');
+});
+
+test('An API key error keeps its own text', () => {
+	assert.match(describeError(refused(402, {})).message, /API balance does not cover this/);
+	assert.match(describeError(refused(401, {})).message, /did not accept this API key/);
+});
+
+test('A sign-in n8n cannot renew keeps the text n8n gives it', async () => {
+	const ended = new NodeOperationError(
+		{ name: 'Zebracat' },
+		'The credential "Mine" needs to be reconnected.',
+		{ description: 'Open the credential and reconnect it to continue.' },
+	);
+	await assert.rejects(
+		run({ ...ACCOUNT, operation: 'get', videoId: TASK }, [ended]),
+		(error) =>
+			error.message === 'The credential "Mine" needs to be reconnected.' &&
+			error.description === 'Open the credential and reconnect it to continue.',
+	);
+});
+
+test('The trigger registers and removes its webhook with the chosen sign-in', async () => {
+	for (const [authentication, credential] of [
+		['apiKey', 'zebracatApi'],
+		['oAuth2', 'zebracatOAuth2Api'],
+	]) {
+		const used = [];
+		const staticData = {};
+		const params = { authentication, events: ['video.completed'] };
+		const url = 'https://n8n.example.com/webhook/zc';
+		const hooks = {
+			getNodeWebhookUrl: () => url,
+			getNodeParameter: (name) => params[name],
+			getWorkflowStaticData: () => staticData,
+			getNode: () => ({ name: 'Zebracat Trigger' }),
+			helpers: {
+				httpRequestWithAuthentication: async (name, options) => {
+					used.push(name);
+					if (options.method === 'GET') return [{ id: 7, url }];
+					return options.method === 'POST' ? { id: 7, secret: 'whsec-abc' } : {};
+				},
+			},
+		};
+		const methods = new ZebracatTrigger().webhookMethods.default;
+		assert.equal(await methods.create.call(hooks), true);
+		assert.equal(await methods.checkExists.call(hooks), true);
+		assert.equal(await methods.delete.call(hooks), true);
+		assert.deepEqual(used, [credential, credential, credential]);
+	}
 });

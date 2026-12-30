@@ -8,12 +8,18 @@ import type {
 	IWebhookFunctions,
 	JsonObject,
 } from 'n8n-workflow';
-import { NodeApiError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 
 export const API_BASE = 'https://api.zebracat.ai/api/v1/public';
 export const KEY_PAGE = 'https://studio.zebracat.ai/developers';
+export const UPGRADE_PAGE = 'https://studio.zebracat.ai/upgrade';
 
 type Context = IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions | IWebhookFunctions;
+
+/** Whether the node uses the account sign-in instead of an API key. */
+export function usesAccount(context: Context): boolean {
+	return context.getNodeParameter('authentication', 0) === 'oAuth2';
+}
 
 export async function zebracatApiRequest(
 	this: Context,
@@ -31,14 +37,19 @@ export async function zebracatApiRequest(
 	if (body !== undefined) options.body = body;
 	if (qs !== undefined) options.qs = qs;
 	if (headers !== undefined) options.headers = headers;
+	const account = usesAccount(this);
 	try {
 		return (await this.helpers.httpRequestWithAuthentication.call(
 			this,
-			'zebracatApi',
+			account ? 'zebracatOAuth2Api' : 'zebracatApi',
 			options,
 		)) as IDataObject;
 	} catch (error) {
-		const { status, message } = describeError(error as JsonObject);
+		// n8n could not renew the sign-in, and its own text already names the credential to reconnect.
+		if (account && error instanceof NodeOperationError) {
+			throw new NodeOperationError(this.getNode(), error);
+		}
+		const { status, message } = describeError(error as JsonObject, account);
 		if (error instanceof NodeApiError) {
 			// n8n's request helper already wrapped it, and wrapping again hands back that same error: put our text on it.
 			if (message !== undefined) error.message = message;
@@ -55,20 +66,25 @@ export async function zebracatApiRequest(
  * The HTTP status and a message for the user. Zebracat's error body carries `error` and often a `hint` with the next
  * step. n8n hands the response on the error itself, on its `cause`, or on an error it already wrapped (`httpCode` and `context.data`).
  */
-export function describeError(error: JsonObject): { status?: number; message?: string } {
+export function describeError(
+	error: JsonObject,
+	account = false,
+): { status?: number; message?: string } {
 	const cause = (error.cause ?? {}) as JsonObject;
 	const response = (error.response ?? cause.response ?? {}) as JsonObject;
 	const rawStatus = response.status ?? response.statusCode ?? error.httpCode;
 	const status = rawStatus === undefined || rawStatus === null ? undefined : Number(rawStatus);
 	const context = (error.context ?? {}) as JsonObject;
 	const body = (response.data ?? response.body ?? context.data ?? {}) as JsonObject;
-	if (status === 401) {
+	if (account) {
+		const message = describeAccountError(status, body);
+		if (message !== undefined) return { status, message };
+	} else if (status === 401) {
 		return {
 			status,
 			message: `Zebracat did not accept this API key. Make a new key at ${KEY_PAGE} and update the credential.`,
 		};
-	}
-	if (status === 402) {
+	} else if (status === 402) {
 		const topUp = typeof body.topup_url === 'string' ? body.topup_url : KEY_PAGE;
 		return {
 			status,
@@ -82,6 +98,24 @@ export function describeError(error: JsonObject): { status?: number; message?: s
 		};
 	}
 	return { status };
+}
+
+function describeAccountError(status: number | undefined, body: JsonObject): string | undefined {
+	if (status === 401) {
+		return 'Your Zebracat sign-in has ended. Open the credential in n8n and connect it again.';
+	}
+	if (status === 402) {
+		const reason =
+			typeof body.error === 'string'
+				? body.error
+				: "Your Zebracat plan's credits do not cover this.";
+		const upgrade = typeof body.upgrade_url === 'string' ? body.upgrade_url : UPGRADE_PAGE;
+		return `${reason} ${typeof body.hint === 'string' ? body.hint : `Get more at ${upgrade}.`}`;
+	}
+	if (status === 403 && body.error === 'insufficient_scope') {
+		return 'This Zebracat sign-in may not create videos. Open the credential in n8n, connect it again and allow it.';
+	}
+	return undefined;
 }
 
 export interface Quote extends IDataObject {
@@ -124,6 +158,43 @@ export function checkPrice(
 		return {
 			ok: false,
 			reason: `The price, $${quote.usd}, is over your limit of $${maxUsd.toFixed(2)}.`,
+		};
+	}
+	return { ok: true };
+}
+
+/** The same check for an account sign-in, whose quotes are in plan credits and carry no dollar price. */
+export function checkCredits(
+	quote: Quote | undefined,
+	maxCredits: number,
+): { ok: boolean; reason?: string } {
+	if (!quote) return { ok: false, reason: 'Zebracat has no price for this plan yet.' };
+	if (!Number.isFinite(maxCredits) || maxCredits < 0) {
+		return { ok: false, reason: 'Set a price limit in credits to let this step make the video.' };
+	}
+	const credits = quote.credits;
+	// A plan whose length is not known yet is quoted at 0 credits, but an AI video is never free.
+	const unpriced =
+		credits === 0 && (quote.plan as IDataObject | undefined)?.media_type === 'ai_video';
+	if (typeof credits !== 'number' || !Number.isFinite(credits) || unpriced) {
+		return {
+			ok: false,
+			reason: 'The price in credits is unknown, so it cannot be checked against your limit.',
+		};
+	}
+	if (quote.sufficient === false) {
+		return {
+			ok: false,
+			reason: `Your plan's credits do not cover this video, which costs ${credits}. Get more at ${UPGRADE_PAGE}.`,
+		};
+	}
+	if (!quote.sufficient) {
+		return { ok: false, reason: 'Zebracat could not read your credits. Run this step again.' };
+	}
+	if (credits > maxCredits) {
+		return {
+			ok: false,
+			reason: `The price, ${credits} credits, is over your limit of ${maxCredits}.`,
 		};
 	}
 	return { ok: true };

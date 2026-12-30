@@ -18,7 +18,7 @@ export const videoOperations: INodeProperties[] = [
 				name: 'Generate',
 				value: 'generate',
 				description:
-					'Make a planned video when its price is within your limit. This is paid from your API balance.',
+					'Make a planned video when its price is within your limit. This is paid from your API balance, or from your plan credits when you sign in with your account.',
 				action: 'Generate a video',
 			},
 			{
@@ -191,7 +191,22 @@ export const videoFields: INodeProperties[] = [
 		default: 0,
 		description:
 			'The most this one video may cost. It is made only when the exact price is known, your API balance covers it, and it is at or under this amount.',
-		displayOptions: { show: { resource: ['video'], operation: ['generate'] } },
+		displayOptions: {
+			show: { resource: ['video'], operation: ['generate'], authentication: ['apiKey'] },
+		},
+	},
+	{
+		displayName: 'Price Limit (Credits)',
+		name: 'maxCredits',
+		type: 'number',
+		required: true,
+		typeOptions: { minValue: 0, numberPrecision: 0 },
+		default: 0,
+		description:
+			"The most plan credits this one video may cost. It is made only when the price is known, your plan's credits cover it, and it is at or under this amount.",
+		displayOptions: {
+			show: { resource: ['video'], operation: ['generate'], authentication: ['oAuth2'] },
+		},
 	},
 	{
 		displayName: 'Wait Until',

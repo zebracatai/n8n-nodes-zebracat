@@ -15,9 +15,16 @@ import {
 	sleepUnlessExecutionCancelled,
 } from 'n8n-workflow';
 
+import { authenticationProperty, nodeCredentials } from './Authentication';
 import { videoFields, videoOperations } from './VideoDescription';
 import type { Quote } from './GenericFunctions';
-import { checkPrice, toVideo, zebracatApiRequest } from './GenericFunctions';
+import {
+	checkCredits,
+	checkPrice,
+	toVideo,
+	usesAccount,
+	zebracatApiRequest,
+} from './GenericFunctions';
 
 // Phases where the video changes on its own; every other phase waits for the user or has ended.
 const MOVING = ['planning', 'generating', 'rendering'];
@@ -63,13 +70,9 @@ export class Zebracat implements INodeType {
 		usableAsTool: true,
 		inputs: [NodeConnectionTypes.Main],
 		outputs: [NodeConnectionTypes.Main],
-		credentials: [
-			{
-				name: 'zebracatApi',
-				required: true,
-			},
-		],
+		credentials: nodeCredentials,
 		properties: [
+			authenticationProperty,
 			{
 				displayName: 'Resource',
 				name: 'resource',
@@ -181,7 +184,6 @@ export class Zebracat implements INodeType {
 
 async function generate(context: IExecuteFunctions, i: number): Promise<IDataObject> {
 	const videoId = context.getNodeParameter('videoId', i) as string;
-	const maxUsd = context.getNodeParameter('maxUsd', i) as number;
 	const path = `/videos/${encodeURIComponent(videoId)}`;
 	const view = await zebracatApiRequest.call(context, 'GET', path);
 
@@ -202,7 +204,10 @@ async function generate(context: IExecuteFunctions, i: number): Promise<IDataObj
 		);
 	}
 
-	const price = checkPrice(view.quote as Quote | undefined, maxUsd);
+	const quote = view.quote as Quote | undefined;
+	const price = usesAccount(context)
+		? checkCredits(quote, context.getNodeParameter('maxCredits', i) as number)
+		: checkPrice(quote, context.getNodeParameter('maxUsd', i) as number);
 	if (!price.ok) {
 		throw new NodeOperationError(context.getNode(), `${price.reason} Nothing was spent.`, {
 			itemIndex: i,
